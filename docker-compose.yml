@@ -1,0 +1,22 @@
+name: maltpave-bot
+services:
+  bot:
+    build: .
+    container_name: maltpave-bot
+    env_file: .env
+    volumes: ["./data:/data"]
+    ports: ["8090:8080"]
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 1.0
+  admin:
+    build: ./admin
+    container_name: maltpave-admin
+    env_file: admin.env
+    environment:
+      BOT_URL: http://bot:8080
+    ports: ["127.0.0.1:3600:3000"]
+    depends_on: [bot]
+    restart: unless-stopped
+    mem_limit: 384m
+    cpus: 1.0
