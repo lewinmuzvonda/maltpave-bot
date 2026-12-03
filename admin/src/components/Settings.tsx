@@ -25,7 +25,7 @@ export function SettingsView() {
   }, []);
 
   async function togglePause(running: boolean) {
-    if (!running && !confirm("Pause the bot? Customers won't get automatic replies; staff phones get every new message instead.")) return;
+    if (!running && !confirm("Pause the bot? Customers won't get any replies until you switch it back on. Messages still land in the inbox.")) return;
     setBusy(true);
     try {
       setS(await api<Settings>("settings", { method: "POST", body: { bot_paused: !running } }));
@@ -76,8 +76,8 @@ export function SettingsView() {
               <h2>{s?.bot_paused ? "Bot is paused" : "Bot is replying"}</h2>
               <p className="sub" style={{ margin: 0 }}>
                 {s?.bot_paused
-                  ? "Paused. New messages go to the staff phones and the inbox, and the bot doesn't answer."
-                  : "On. The bot answers customers and hands over to the team when asked."}
+                  ? "Paused. New messages land in the inbox and nobody answers them automatically."
+                  : "On. The bot answers every customer. Leads are saved for the team to follow up."}
               </p>
               </div>
             </div>
@@ -100,16 +100,10 @@ export function SettingsView() {
           {s && (
             <dl className="kv">
               <dt>Business number</dt><dd>{formatPhone(s.sender)}</dd>
-              <dt>Staff phones</dt>
-              <dd>{s.staff_numbers.length ? s.staff_numbers.map(formatPhone).join(", ") : "None"}</dd>
               <dt>Office hours</dt>
               <dd>{s.hours} <span className={`pill ${s.business_hours_now ? "pill-good" : ""}`} style={{ marginLeft: 6 }}>{s.business_hours_now ? "Open now" : "Closed now"}</span></dd>
             </dl>
           )}
-          <p className="faint" style={{ fontSize: 13, marginBottom: 0 }}>
-            Staff phones get lead alerts and can reply with <span className="mono">#2637XXXXXXXX message</span>. Each one
-            should message the business number once a day to keep WhatsApp&apos;s 24-hour window open.
-          </p>
         </section>
 
         <section className="card card-pad">

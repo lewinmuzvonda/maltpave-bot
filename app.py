@@ -210,9 +210,6 @@ async def run(actions, phone, profile, session):
             await ib.buttons(phone, a["text"], a["buttons"])
         elif k == "list":
             await ib.list(phone, a["text"], a["button"], a["sections"])
-        elif k == "notify_staff":
-            for st in STAFF:
-                await ib.text(st, a["text"])
         elif k == "save_lead":
             save_lead(a["event"], phone, profile, session["data"])
         elif k == "project_photos":
@@ -222,60 +219,17 @@ async def run(actions, phone, profile, session):
             await ib.location(phone, float(OFFICE_LAT), float(OFFICE_LON), "Maltpave", flow.BUSINESS["address"])
 
 
-async def release_chat(customer):
-    s = load_session(customer)
-    if s:
-        s["mode"] = "bot"
-        s["step"] = "MENU"
-        save_session(customer, s)
-    await ib.buttons(customer, "Thanks for chatting with Maltpave. Is there anything else we can help with?",
-                     [("MENU", "Main menu")])
-
-
-async def handle_staff(staff_phone, msg):
-    cmd = flow.parse_staff(msg.get("text"))
-    if not cmd:
-        await ib.text(staff_phone, "Maltpave bot staff mode.\nReply to a customer with: #2637XXXXXXXX your message\n"
-                                   "End a chat with: #2637XXXXXXXX end\n(Send any message here daily to keep this line open.)")
-        return
-    customer, body = cmd
-    if body.lower() == "end":
-        sent_by.set(f"staff:{staff_phone}")
-        await release_chat(customer)
-        sent_by.set("bot")
-        await ib.text(staff_phone, f"Chat with +{customer} ended; they're back with the bot.")
-        return
-    if not body:
-        return
-    sent_by.set(f"staff:{staff_phone}")
-    await ib.text(customer, body)
-    sent_by.set("bot")
-    s = load_session(customer)
-    if s and s.get("mode") != "agent":
-        s["mode"] = "agent"
-        save_session(customer, s)
-    for st in STAFF:
-        if st != staff_phone:
-            await ib.text(st, f"(sent to +{customer} by +{staff_phone})\n{body}")
-
-
 async def handle_template_button(phone, profile, tag, s):
     if tag == "T_CONFIRM":
         await ib.text(phone, "Thank you, that's confirmed. See you then!")
-        for st in STAFF:
-            await ib.text(st, f"✅ +{phone} confirmed their site visit.")
         return s
     if tag == "T_ACCEPT":
-        for st in STAFF:
-            await ib.text(st, f"💰 +{phone} ({profile or ''}) accepted / wants to go ahead with their quote. Please follow up.")
         await ib.text(phone, "Great, thank you! Our team will contact you shortly to arrange the next steps.")
         return s
     if tag == "T_NOT_NOW":
         await ib.buttons(phone, "No problem. We're here whenever you're ready.", [("MENU", "Main menu")])
         return s
     if tag in ("T_FEEDBACK", "T_FEEDBACK_LOW"):
-        for st in STAFF:
-            await ib.text(st, f"⭐ Feedback from +{phone}: {'Could be better' if tag == 'T_FEEDBACK_LOW' else 'Positive'}")
         if tag == "T_FEEDBACK_LOW":
             await ib.text(phone, "Thank you for telling us. What could we have done better? A manager will follow up with you.")
         else:
@@ -307,14 +261,8 @@ async def webhook(request: Request):
         sent_by.set("bot")
         try:
             log_inbound(phone, profile, msg)
-            if phone in STAFF:
-                await handle_staff(phone, msg)
-                continue
             s = load_session(phone)
-            if bot_paused() and not (s and s.get("mode") == "agent"):
-                body = msg.get("text") or msg.get("url") or f"[{msg['type']} message]"
-                for st in STAFF:
-                    await ib.text(st, f"💬 {profile or ''} (+{phone}) [bot paused]:\n{body}\n\nReply with: #{phone} your message")
+            if bot_paused():
                 continue
             if msg["type"] == "button" and (msg.get("text") or "").lower() in TEMPLATE_BUTTONS:
                 tag = TEMPLATE_BUTTONS[msg["text"].lower()]
@@ -431,9 +379,6 @@ def insights(days: int = 14, _=Depends(admin_user)):
                       c.execute("SELECT phone, MIN(at) AS first FROM messages WHERE direction='in' GROUP BY phone")}
         leads = [dict(r) for r in c.execute("SELECT event, service, created_at FROM leads WHERE created_at >= ?",
                                             (start_day.isoformat(),))]
-        sessions = [(r["phone"], json.loads(r["data"])) for r in c.execute("SELECT phone, data FROM sessions")]
-        last_dir = {r["phone"]: r["direction"] for r in c.execute(
-            "SELECT phone, direction FROM messages WHERE id IN (SELECT MAX(id) FROM messages GROUP BY phone)")}
 
     series = {(start_day + timedelta(days=i)).isoformat(): {"in": 0, "out": 0, "leads": 0} for i in range(days)}
     contacts = set()
@@ -453,7 +398,6 @@ def insights(days: int = 14, _=Depends(admin_user)):
         by_event[l["event"]] = by_event.get(l["event"], 0) + 1
         if l["service"]:
             by_service[l["service"]] = by_service.get(l["service"], 0) + 1
-    handovers = [p for p, s in sessions if s.get("mode") == "agent" and p not in staff]
     return {
         "days": days,
         "totals": {
@@ -465,8 +409,6 @@ def insights(days: int = 14, _=Depends(admin_user)):
             "quotes": by_event.get("quote", 0),
             "site_visits": by_event.get("site_visit", 0),
             "agent_requests": by_event.get("agent_request", 0),
-            "open_handovers": len(handovers),
-            "awaiting_reply": sum(1 for p in handovers if last_dir.get(p) == "in"),
         },
         "series": [{"day": d, **v} for d, v in series.items()],
         "by_service": sorted(({"service": k, "count": v} for k, v in by_service.items()),
@@ -561,31 +503,7 @@ async def admin_send(phone: str, request: Request, user=Depends(admin_user)):
     sent_by.set(f"admin:{user}")
     await ib.text(phone, text)
     sent_by.set("bot")
-    s = load_session(phone)
-    if s and s.get("mode") != "agent":
-        s["mode"] = "agent"
-        save_session(phone, s)
     return {"ok": True}
-
-
-@app.post("/admin/api/conversations/{phone}/takeover")
-def admin_takeover(phone: str, _=Depends(admin_user)):
-    phone = phone.lstrip("+")
-    s = load_session(phone) or flow.new_session()
-    s["mode"] = "agent"
-    if s["step"] == "START":
-        s["step"] = "MENU"
-    s["last_seen"] = datetime.now(flow.TZ).isoformat()
-    save_session(phone, s)
-    return {"ok": True, "mode": "agent"}
-
-
-@app.post("/admin/api/conversations/{phone}/release")
-async def admin_release(phone: str, user=Depends(admin_user)):
-    sent_by.set(f"admin:{user}")
-    await release_chat(phone.lstrip("+"))
-    sent_by.set("bot")
-    return {"ok": True, "mode": "bot"}
 
 
 @app.get("/admin/api/leads")

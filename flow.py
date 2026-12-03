@@ -2,7 +2,7 @@
 
 Pure functions only: `handle()` takes the customer's session and one inbound
 message and returns the updated session plus a list of actions to perform
-(messages to the customer, notifications to staff, a lead to save).
+(messages to the customer, a lead to save).
 This keeps the flow easy to test without Infobip.
 """
 from __future__ import annotations
@@ -51,7 +51,6 @@ MAIN_MENU_ROWS = [
     ("VISIT", "Book a site visit", "Free assessment on site"),
     ("PROJECTS", "See our work", "Recent projects"),
     ("CONTACT", "Contact & location", "Phone, email, office"),
-    ("AGENT", "Talk to a person", "Chat with our sales team"),
 ]
 
 GREETINGS = {"hi", "hie", "hey", "hello", "helo", "menu", "0", "start", "hi maltpave",
@@ -72,10 +71,6 @@ def buttons(t, btns):
 
 def lst(t, button, rows, section="Options"):
     return {"kind": "list", "text": t, "button": button, "sections": [{"title": section, "rows": rows}]}
-
-
-def notify(t):
-    return {"kind": "notify_staff", "text": t}
 
 
 MENU_BTNS = [("MENU", "Main menu")]
@@ -112,24 +107,6 @@ def new_session():
     return {"step": "START", "data": {}, "fallbacks": 0, "mode": "bot", "last_seen": None}
 
 
-def lead_summary(phone, profile, d):
-    lines = [
-        f"Name: {d.get('name') or profile or '-'}",
-        f"WhatsApp: +{phone}",
-        f"Service: {d.get('service', '-')}",
-        f"Property: {d.get('property_type', '-')}",
-        f"Size: {d.get('size', '-')}",
-        f"Site: {d.get('location', '-')}",
-        f"Photos: {len(d.get('photos', []))}",
-        f"Timing: {d.get('timing', '-')}",
-    ]
-    if d.get("visit_day"):
-        lines.append(f"Site visit: {d['visit_day']}, {d.get('visit_slot', '')}")
-    if d.get("ref"):
-        lines.insert(0, f"Ref: {d['ref']}")
-    return "\n".join(lines)
-
-
 # --------------------------------------------------------------------------
 # Main entry point
 # --------------------------------------------------------------------------
@@ -144,8 +121,9 @@ def handle(session, msg, *, phone, profile_name=None, now=None, new_ref=None):
     now = now or datetime.now(TZ)
     s = session or new_session()
     expired = s.get("last_seen") and (now - datetime.fromisoformat(s["last_seen"]) > SESSION_TIMEOUT)
-    if expired and s.get("mode") != "agent":
+    if expired:
         s = new_session()
+    s["mode"] = "bot"
     first_contact = s["step"] == "START"
     s["last_seen"] = now.isoformat()
     d = s["data"]
@@ -155,15 +133,6 @@ def handle(session, msg, *, phone, profile_name=None, now=None, new_ref=None):
     low = raw.lower()
     choice = msg.get("id") if msg.get("type") in ("button", "list") else None
 
-    # ---- human agent mode: customer is talking to staff -----------------
-    if s["mode"] == "agent":
-        if low in ("menu", "0", "bot"):
-            s["mode"] = "bot"
-            s["step"] = "MENU"
-            return s, [notify(f"+{phone} went back to the bot menu."), main_menu(name)]
-        body = raw or msg.get("url") or f"[{msg.get('type')} message]"
-        return s, [notify(f"💬 {name or ''} (+{phone}):\n{body}\n\nReply with: #{phone} your message")]
-
     # ---- global shortcuts ---------------------------------------------------
     if choice == "MENU" or low in GREETINGS or first_contact:
         if first_contact or choice == "MENU" or low in GREETINGS:
@@ -171,7 +140,11 @@ def handle(session, msg, *, phone, profile_name=None, now=None, new_ref=None):
             s["fallbacks"] = 0
             return s, [main_menu(name, first=first_contact or low in GREETINGS)]
     if choice == "AGENT" or (msg.get("type") == "text" and AGENT_WORDS.search(raw)):
-        return handoff(s, phone, name, now)
+        s["step"] = "MENU"
+        s["fallbacks"] = 0
+        return s, [text("I'm Maltpave's assistant and I can help you right here: get a quotation, book a free "
+                        "site visit or learn about our services. Our team follows up on every request."),
+                   main_menu(name)]
 
     step = s["step"]
 
@@ -338,7 +311,6 @@ def confirm_quote(s, phone, profile_name, new_ref):
            f"Our team will contact you within 1 working day with next steps or to arrange a free site visit.\n"
            f"Reference: {d.get('ref')}")
     return s, [{"kind": "save_lead", "event": "quote"},
-               notify("🆕 New quote request\n" + lead_summary(phone, profile_name, d)),
                buttons(msg, [("BOOK_VISIT", "Book site visit"), ("MENU", "Main menu")])]
 
 
@@ -350,31 +322,16 @@ def confirm_visit(s, phone, profile_name, new_ref):
     msg = (f"Done ✅ We've noted a site visit for {d['visit_day']}, {d['visit_slot']} at {d.get('location')}.\n"
            f"Our team will call you to confirm the exact time.\nReference: {d.get('ref')}")
     return s, [{"kind": "save_lead", "event": "site_visit"},
-               notify("📅 Site visit request\n" + lead_summary(phone, profile_name, d)),
                buttons(msg, MENU_BTNS)]
-
-
-def handoff(s, phone, name, now):
-    s["mode"] = "agent"
-    s["fallbacks"] = 0
-    if is_business_hours(now):
-        reply = "Sure, connecting you to our sales team. A team member will reply here shortly."
-    else:
-        reply = (f"Thanks for reaching out! Our office is closed right now.\nHours: {BUSINESS['hours_text']}.\n"
-                 "Leave your question here and we'll reply first thing next working day.\n"
-                 "Type *menu* anytime to go back to the options.")
-    return s, [{"kind": "save_lead", "event": "agent_request"},
-               notify(f"🙋 {name or 'A customer'} (+{phone}) wants to talk to a person.\n"
-                      + lead_summary(phone, name, s["data"])
-                      + f"\n\nReply with: #{phone} your message\nEnd the chat with: #{phone} end"),
-               text(reply)]
 
 
 def fallback(s, phone, name, now):
     s["fallbacks"] = s.get("fallbacks", 0) + 1
-    if s["fallbacks"] >= 3:
-        return handoff(s, phone, name, now)
     step = s["step"]
+    if s["fallbacks"] >= 3:
+        s["step"] = "MENU"
+        s["fallbacks"] = 0
+        return s, [text("Let's start again. Choose an option below and I'll take it from there."), main_menu(name)]
     hint = {
         "Q_SIZE": "Please type the approximate size, or \"not sure\".",
         "Q_LOCATION": "Please share your location or type the suburb and town.",
@@ -384,21 +341,8 @@ def fallback(s, phone, name, now):
         "V_DATE": "Please type a date, e.g. 12 December.",
     }.get(step)
     if hint:
-        return s, [text(hint + "\nType *menu* to start over or *agent* to chat with our team.")]
+        return s, [text(hint + "\nType *menu* to start over.")]
     s["step"] = "MENU"
-    return s, [text("Sorry, I didn't catch that. Please choose an option below, or type \"agent\" to chat with our team."),
+    return s, [text("Sorry, I didn't catch that. Please choose an option below."),
                main_menu(name)]
 
-
-# --------------------------------------------------------------------------
-# Staff side (relay)
-# --------------------------------------------------------------------------
-STAFF_CMD = re.compile(r"^#\s*\+?(\d{9,15})\s*(.*)$", re.S)
-
-
-def parse_staff(textmsg):
-    """'#263771234567 hello' -> ('263771234567', 'hello'); None if not a relay command."""
-    m = STAFF_CMD.match((textmsg or "").strip())
-    if not m:
-        return None
-    return m.group(1), m.group(2).strip()

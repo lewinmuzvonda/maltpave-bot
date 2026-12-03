@@ -28,8 +28,6 @@ type Thread = {
 const FILTERS = [
   { id: "all", label: "All" },
   { id: "unread", label: "Unread" },
-  { id: "team", label: "With team" },
-  { id: "waiting", label: "Needs reply" },
 ] as const;
 type Filter = (typeof FILTERS)[number]["id"];
 
@@ -65,8 +63,6 @@ export function Inbox() {
     return (convs ?? []).filter((c) => {
       if (needle && !`${c.name ?? ""} ${c.phone} ${formatPhone(c.phone)}`.toLowerCase().includes(needle)) return false;
       if (filter === "unread") return c.unread > 0;
-      if (filter === "team") return c.mode === "agent";
-      if (filter === "waiting") return c.mode === "agent" && c.last_direction === "in";
       return true;
     });
   }, [convs, filter, q]);
@@ -76,8 +72,6 @@ export function Inbox() {
     return {
       all: all.length,
       unread: all.filter((c) => c.unread > 0).length,
-      team: all.filter((c) => c.mode === "agent").length,
-      waiting: all.filter((c) => c.mode === "agent" && c.last_direction === "in").length,
     } as Record<Filter, number>;
   }, [convs]);
 
@@ -112,7 +106,6 @@ export function Inbox() {
               onClick={() => setConvs((all) => all?.map((x) => (x.phone === c.phone ? { ...x, unread: 0 } : x)) ?? null)}>
               <div className="avatar" aria-hidden>
                 {initials(c.name, c.phone)}
-                {c.mode === "agent" && <span className="mode" title="Team is handling this chat" />}
               </div>
               <div className="conv-main">
                 <div className="conv-top">
@@ -194,20 +187,6 @@ function ThreadView({ phone, onBack, onChanged }: { phone: string; onBack: () =>
     }
   }
 
-  async function setMode(action: "takeover" | "release") {
-    if (action === "release" && !confirm("Hand this chat back to the bot? The customer gets the main menu button.")) return;
-    setBusy(true);
-    try {
-      await api(`conversations/${phone}/${action}`, { method: "POST", body: {} });
-      load();
-      onChanged();
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
   const d = (t?.data ?? {}) as Record<string, string | string[] | undefined>;
   const facts: [string, string][] = [
     ["Ref", d.ref as string], ["Service", d.service as string], ["Property", d.property_type as string],
@@ -223,23 +202,13 @@ function ThreadView({ phone, onBack, onChanged }: { phone: string; onBack: () =>
         <button className="btn btn-sm btn-ghost back" onClick={onBack} aria-label="Back to conversations"><BackIcon /></button>
         <div className="avatar" aria-hidden>
           {initials(t?.name, phone)}
-          {t?.mode === "agent" && <span className="mode" />}
         </div>
         <div className="who">
           <b>{t?.name || formatPhone(phone)}</b>
           <span className="line">
             <a href={`https://wa.me/${phone}`} target="_blank" rel="noreferrer" >{formatPhone(phone)}</a>
-            {t && (
-              <span className={`status pill ${t.mode === "agent" ? "pill-gold" : "pill-info"}`}>
-                {t.mode === "agent" ? "Team is handling" : "Bot is handling"}
-              </span>
-            )}
+            {t && <span className="status pill pill-info">Bot is handling</span>}
           </span>
-        </div>
-        <div className="actions">
-          {t && (t.mode === "agent"
-            ? <button className="btn btn-sm" disabled={busy} onClick={() => setMode("release")}><BotIcon />Hand back</button>
-            : <button className="btn btn-sm btn-navy" disabled={busy} onClick={() => setMode("takeover")}>Take over</button>)}
         </div>
       </header>
 
@@ -306,9 +275,7 @@ function ThreadView({ phone, onBack, onChanged }: { phone: string; onBack: () =>
             </form>
             <div className="hint">
               <BotIcon />
-              {t?.mode === "agent"
-                ? "The bot is paused for this chat. Hand it back when you're done."
-                : "Sending a reply takes over from the bot for this chat."}
+              The bot keeps answering this chat. Your reply is sent as Maltpave.
             </div>
           </>
         )}

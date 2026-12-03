@@ -12,17 +12,16 @@ type Data = {
   days: number;
   totals: {
     conversations: number; new_contacts: number; messages_in: number; messages_out: number; leads: number;
-    quotes: number; site_visits: number; agent_requests: number; open_handovers: number; awaiting_reply: number;
+    quotes: number; site_visits: number; agent_requests: number;
   };
   series: DayPoint[];
   by_service: { service: string; count: number }[];
   bot_paused: boolean;
 };
 type Lead = { id: number; ref: string | null; created_at: string; event: string; phone: string; name: string | null; service: string | null; location: string | null };
-type Conv = { phone: string; name: string | null; mode: string; last_direction: string | null; last_body: string | null; last_at: string | null; service: string | null };
+type Conv = { phone: string; name: string | null; mode: string; unread: number; last_direction: string | null; last_body: string | null; last_at: string | null; service: string | null };
 
 const RANGES = [7, 14, 30];
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const EVENT_PILL: Record<string, string> = { quote: "pill-gold", site_visit: "pill-info", agent_request: "" };
 
 export function Insights() {
@@ -48,7 +47,7 @@ export function Insights() {
         .catch((e) => alive && setError(e.message));
       api<{ leads: Lead[] }>("leads").then((d) => alive && setLeads(d.leads.slice(0, 6))).catch(() => {});
       api<{ conversations: Conv[] }>("conversations")
-        .then((d) => alive && setWaiting(d.conversations.filter((c) => c.mode === "agent" && c.last_direction === "in")))
+        .then((d) => alive && setWaiting(d.conversations.filter((c) => c.unread > 0)))
         .catch(() => {});
     };
     load();
@@ -70,10 +69,8 @@ export function Insights() {
               <p>
                 {data
                   ? data.bot_paused
-                    ? "The bot is paused. New messages go straight to the team."
-                    : t && t.awaiting_reply > 0
-                      ? `${plural(t.awaiting_reply, "customer is", "customers are")} waiting for a reply from the team.`
-                      : "The bot is answering customers on +263 79 088 6944."
+                    ? "The bot is paused. New messages are only collected in the inbox."
+                    : "The bot is answering every customer on +263 79 088 6944."
                   : "Loading the latest from WhatsApp…"}
               </p>
             </div>
@@ -99,10 +96,10 @@ export function Insights() {
               <div className="value">{t?.messages_in ?? "–"}</div>
               <div className="note">{t ? <><b>{t.messages_out}</b> {t.messages_out === 1 ? "reply" : "replies"} sent</> : " "}</div>
             </div>
-            <Link href="/inbox?f=team" className="hero-stat">
-              <div className="label">With the team</div>
-              <div className="value">{t?.open_handovers ?? "–"}</div>
-              <div className="note">{t ? (t.awaiting_reply ? <><b>{t.awaiting_reply}</b> need a reply</> : "Nobody waiting") : " "}</div>
+            <Link href="/inbox?f=unread" className="hero-stat">
+              <div className="label">Unread chats</div>
+              <div className="value">{waiting?.length ?? "–"}</div>
+              <div className="note">{waiting ? (waiting.length ? "New since you last looked" : "All caught up") : " "}</div>
             </Link>
           </div>
         </div>
@@ -149,15 +146,15 @@ export function Insights() {
           <section className="card card-pad">
             <div className="card-head">
               <div>
-                <h2>Needs a reply</h2>
-                <p className="sub">Customers handed to the team whose last message hasn&apos;t been answered</p>
+                <h2>Unread chats</h2>
+                <p className="sub">Customer messages nobody on the team has opened yet</p>
               </div>
-              <Link href="/inbox?f=waiting" className="btn btn-sm">Inbox <ArrowIcon /></Link>
+              <Link href="/inbox?f=unread" className="btn btn-sm">Inbox <ArrowIcon /></Link>
             </div>
             {waiting && waiting.length === 0 && (
               <div className="empty" style={{ padding: "18px 0 6px" }}>
                 <div className="icon"><HandIcon /></div>
-                Nobody is waiting on the team right now.
+                You&apos;re all caught up.
               </div>
             )}
             <div className="jobs">
@@ -205,7 +202,6 @@ export function Insights() {
               <div className="mix">
                 <div><b>{t.quotes}</b>Quotes</div>
                 <div><b>{t.site_visits}</b>Site visits</div>
-                <div><b>{t.agent_requests}</b>Asked for a person</div>
               </div>
             )}
           </section>

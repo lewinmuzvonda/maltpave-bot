@@ -61,27 +61,37 @@ out = send(b("DONE")); show("done", out)
 out = send(b("MONTH")); show("timing", out)
 out = send(b("USE_PROFILE")); show("name", out)
 assert any("MP-1001" in json.dumps(x[1]) for x in to(out, CUST))
-assert to(out, "263783185010"), "staff notified"
+assert not to(out, "263783185010"), "staff phones get no alerts"
 
 out = send(b("BOOK_VISIT")); show("visit", out)
 out = send(b("NEXT_WEEK")); show("day", out)
 out = send(b("AFTERNOON")); show("slot", out)
 assert "Next week, Afternoon" in json.dumps(out)
 
-# fallback x3 -> handoff
+# fallback x3 stays with the bot and shows the menu
 out = send(t("asdfgh")); show("fallback1", out)
 out = send(t("qwerty")); show("fallback2", out)
-out = send(t("zzz")); show("fallback3->agent", out)
-assert flow.is_business_hours or True
-s = bot.load_session(CUST); assert s["mode"] == "agent"
+out = send(t("zzz")); show("fallback3", out)
+assert bot.load_session(CUST)["mode"] == "bot" and to(out, CUST) and not to(out, "263783185010")
+assert "Let's start again" in json.dumps(out)
 
-# customer message relayed to staff, staff reply relayed back
-out = send(t("Can you do it before Christmas?")); show("cust->staff", out)
-assert to(out, "263783185010")
-out = send(t(f"#{CUST} Yes we can, Farai will call you."), frm="263783185010", name="Staff"); show("staff->cust", out)
-assert to(out, CUST)[0][1]["content"]["text"].startswith("Yes we can")
-out = send(t(f"#{CUST} end"), frm="263783185010"); show("end", out)
-assert bot.load_session(CUST)["mode"] == "bot"
+# asking for a person never hands over or shares a number
+for ask in ("I want to talk to a human", "agent please", "Can someone call me"):
+    out = send(t(ask)); show("ask person", out)
+    assert bot.load_session(CUST)["mode"] == "bot" and not to(out, "263783185010")
+    assert any(x[0].endswith("interactive/list") for x in to(out, CUST)), "bot answers with the menu"
+    assert "318 5010" not in json.dumps(out)
+out = send(b("AGENT")); assert bot.load_session(CUST)["mode"] == "bot" and to(out, CUST)
+assert all(r[0] != "AGENT" for r in flow.MAIN_MENU_ROWS)
+
+# a legacy session stuck in agent mode gets bot replies again
+s = bot.load_session(CUST); s["mode"] = "agent"; bot.save_session(CUST, s)
+out = send(t("Can you do it before Christmas?")); show("legacy agent", out)
+assert to(out, CUST) and not to(out, "263783185010") and bot.load_session(CUST)["mode"] == "bot"
+
+# a staff phone gets the bot like anyone else
+out = send(t("hi"), frm="263783185010", name="Staff")
+assert any(x[0].endswith("interactive/list") for x in to(out, "263783185010"))
 
 # template quick reply
 out = send({"type": "BUTTON", "text": "Confirm", "payload": "Confirm"}); show("template confirm", out)
@@ -125,7 +135,7 @@ assert not client.post("/admin/api/auth/verify", headers=K, json={"email": "boss
 
 ins = client.get("/admin/api/insights?days=7", headers=A).json()
 print("\n--- insights", ins["totals"], ins["by_service"])
-assert ins["totals"]["conversations"] == 2 and ins["totals"]["messages_in"] > 10 and ins["totals"]["leads"] >= 3
+assert ins["totals"]["conversations"] == 2 and ins["totals"]["messages_in"] > 10 and ins["totals"]["leads"] >= 2
 assert len(ins["series"]) == 7 and sum(d["out"] for d in ins["series"]) == ins["totals"]["messages_out"]
 
 convs = client.get("/admin/api/conversations", headers=A).json()["conversations"]
@@ -133,24 +143,23 @@ assert {c["phone"] for c in convs} == {CUST, C2}, "staff number is not listed"
 c1 = next(c for c in convs if c["phone"] == CUST)
 assert c1["unread"] > 0 and c1["window_open"] and c1["name"] == "Tendai"
 th = client.get(f"/admin/api/conversations/{CUST}", headers=A).json()
-assert th["messages"][0]["direction"] == "in" and any(m["sent_by"] == "staff:263783185010" for m in th["messages"])
+assert th["messages"][0]["direction"] == "in"
 assert any(m["kind"] == "list" and m["meta"]["rows"] for m in th["messages"])
 assert next(c for c in client.get("/admin/api/conversations", headers=A).json()["conversations"] if c["phone"] == CUST)["unread"] == 0
 
 bot.ib.sent.clear()
 assert client.post(f"/admin/api/conversations/{C2}/send", headers=A, json={"text": "Hello from the office"}).json()["ok"]
-assert bot.ib.sent[0][1]["to"] == C2 and bot.load_session(C2)["mode"] == "agent"
+assert bot.ib.sent[0][1]["to"] == C2 and bot.load_session(C2)["mode"] == "bot"
 last = client.get(f"/admin/api/conversations/{C2}", headers=A).json()["messages"][-1]
 assert last["sent_by"] == "admin:boss@example.com" and last["body"] == "Hello from the office"
 out = send(t("Thanks, when can you come?"), frm=C2, name="Rudo")
-assert to(out, "263783185010") and not to(out, C2), "while taken over, customer messages go to staff, not the bot"
-assert client.post(f"/admin/api/conversations/{C2}/release", headers=A).json()["mode"] == "bot"
-assert bot.load_session(C2)["mode"] == "bot"
+assert to(out, C2) and not to(out, "263783185010"), "after an admin reply the bot still answers"
+assert client.post(f"/admin/api/conversations/{C2}/takeover", headers=A).status_code in (404, 405)
 
-# pause: bot stays quiet, staff are told
+# pause: bot stays quiet, nothing is relayed
 client.post("/admin/api/settings", headers=A, json={"bot_paused": True})
 out = send(t("hi"), frm="263770000099", name="New")
-assert not to(out, "263770000099") and to(out, "263783185010")
+assert not out
 client.post("/admin/api/settings", headers=A, json={"bot_paused": False})
 assert to(send(t("hi"), frm="263770000099", name="New"), "263770000099")
 
