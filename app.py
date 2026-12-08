@@ -1,7 +1,7 @@
 """Maltpave WhatsApp bot - web service.
 
-Infobip posts inbound WhatsApp messages to POST /webhook. The bot replies through
-the Infobip WhatsApp API. Sessions, leads and the message log are kept in SQLite.
+Inbound WhatsApp messages arrive from YCloud at POST /ycloud (or from Infobip at
+POST /webhook); WA_PROVIDER picks which API the bot replies through. Sessions, leads and the message log are kept in SQLite.
 The admin app talks to /admin/api/* with the X-Admin-Key header.
 """
 from __future__ import annotations
@@ -24,6 +24,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import PlainTextResponse, Response
 
 import flow
+import ycloud
 from infobip import Infobip, normalize
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -44,8 +45,14 @@ CODE_MAX_ATTEMPTS = 5
 WINDOW = timedelta(hours=24)
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
-ib = Infobip(os.getenv("INFOBIP_BASE_URL", "api.infobip.com"), os.getenv("INFOBIP_API_KEY", ""), SENDER,
-             dry_run=os.getenv("DRY_RUN", "0") == "1")
+PROVIDER = os.getenv("WA_PROVIDER", "infobip").strip().lower()
+DRY_RUN = os.getenv("DRY_RUN", "0") == "1"
+if PROVIDER == "ycloud":
+    ib = ycloud.YCloud(os.getenv("YCLOUD_API_KEY", ""), SENDER, dry_run=DRY_RUN)
+else:
+    ib = Infobip(os.getenv("INFOBIP_BASE_URL", "api.infobip.com"), os.getenv("INFOBIP_API_KEY", ""), SENDER,
+                 dry_run=DRY_RUN)
+YCLOUD_WEBHOOK_SECRET = os.getenv("YCLOUD_WEBHOOK_SECRET", "")
 app = FastAPI(title="Maltpave WhatsApp bot")
 
 # Who caused an outbound message: "bot", "staff:<phone>" or "admin:<email>"
@@ -243,7 +250,7 @@ async def handle_template_button(phone, profile, tag, s):
 # --------------------------------------------------------------------------
 @app.get("/health")
 def health():
-    return {"ok": True, "sender": SENDER, "staff": len(STAFF)}
+    return {"ok": True, "sender": SENDER, "staff": len(STAFF), "provider": PROVIDER}
 
 
 @app.post("/webhook")
@@ -252,7 +259,30 @@ async def webhook(request: Request):
             and request.headers.get("x-webhook-token") != WEBHOOK_TOKEN:
         raise HTTPException(401, "bad token")
     payload = await request.json()
-    for r in payload.get("results", []):
+    await process_results(payload.get("results", []))
+    return {"ok": True}
+
+
+@app.post("/ycloud")
+async def ycloud_webhook(request: Request):
+    """YCloud webhook endpoint (event: whatsapp.inbound_message.received)."""
+    if WEBHOOK_TOKEN and request.query_params.get("token") != WEBHOOK_TOKEN:
+        raise HTTPException(401, "bad token")
+    raw = await request.body()
+    if not ycloud.verify_signature(YCLOUD_WEBHOOK_SECRET, raw, request.headers.get("ycloud-signature")):
+        raise HTTPException(401, "bad signature")
+    try:
+        event = json.loads(raw or b"{}")
+    except ValueError:
+        raise HTTPException(400, "bad json")
+    result = ycloud.to_infobip_result(event)
+    if result:
+        await process_results([result])
+    return {"ok": True}
+
+
+async def process_results(results):
+    for r in results:
         if r.get("integrationType", "WHATSAPP") != "WHATSAPP" or already_seen(r.get("messageId")):
             continue
         phone = (r.get("from") or "").lstrip("+")
@@ -279,7 +309,6 @@ async def webhook(request: Request):
             await run(actions, phone, profile, s)
         except Exception:
             log.exception("failed handling message from %s", phone)
-    return {"ok": True}
 
 
 @app.get("/leads.csv", response_class=PlainTextResponse)
@@ -570,7 +599,7 @@ def admin_remove_user(email: str, user=Depends(admin_user)):
 @app.get("/admin/api/media")
 async def admin_media(url: str, _=Depends(admin_user)):
     if urlparse(url).hostname != urlparse(ib.base).hostname:
-        raise HTTPException(400, "only Infobip media can be fetched")
+        raise HTTPException(400, "only WhatsApp provider media can be fetched")
     r = await ib.media(url)
     if r.status_code >= 300:
         raise HTTPException(502, "media fetch failed")

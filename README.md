@@ -1,7 +1,7 @@
 # Maltpave WhatsApp bot
 
 A small Python service that answers WhatsApp messages sent to Maltpave Services
-(+263 79 088 6944) through Infobip. It follows the flow in the "Maltpave WhatsApp Bot Template" doc:
+(+263 79 088 6944) through YCloud (Infobip is still supported via `WA_PROVIDER=infobip`). It follows the flow in the "Maltpave WhatsApp Bot Template" doc:
 the welcome menu, services, a quote request, booking a site visit, projects, contact details, handover to a person and a fallback.
 
 ## What it does
@@ -30,7 +30,19 @@ python test_bot.py
 3. Run `docker compose up -d --build`. Caddy gets an HTTPS certificate automatically.
 4. Check that `https://bot.maltpave.co.zw/health` returns `{"ok": true, ...}`.
 
-## Connect it in Infobip
+## Connect it in YCloud
+
+1. In `.env`, set `WA_PROVIDER=ycloud` and `YCLOUD_API_KEY` (YCloud → Developers → API key).
+2. **YCloud → Developers → Webhooks → Add Endpoints:**
+   - URL: `https://<bot-domain>/ycloud?token=<WEBHOOK_TOKEN>`
+   - Event: `whatsapp.inbound_message.received`
+   - Optional: copy the endpoint's signing secret into `YCLOUD_WEBHOOK_SECRET` and restart.
+3. Run `docker compose up -d --build`, then send "Hi" to +263 79 088 6944. `/health` shows `"provider": "ycloud"`.
+
+## Connect it in Infobip (previous provider)
+
+Set `WA_PROVIDER=infobip`, then:
+
 
 1. **Developer Tools → API Keys:** create a key with WhatsApp send permission and put it in `.env`.
 2. **Developer Tools → Subscriptions Management:** create a subscription:

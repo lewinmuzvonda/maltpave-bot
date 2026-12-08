@@ -2,7 +2,7 @@ FROM python:3.12-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY flow.py infobip.py app.py ./
+COPY flow.py infobip.py ycloud.py app.py ./
 ENV DB_PATH=/data/maltpave_bot.db
 VOLUME /data
 EXPOSE 8080

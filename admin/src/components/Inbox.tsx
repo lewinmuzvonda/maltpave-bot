@@ -260,7 +260,7 @@ function ThreadView({ phone, onBack, onChanged }: { phone: string; onBack: () =>
         {t && !t.window_open ? (
           <div className="alert alert-warn">
             WhatsApp only allows free replies within 24 hours of the customer&apos;s last message. To reach them now,
-            send an approved template from Infobip.
+            send an approved template from YCloud.
           </div>
         ) : (
           <>
