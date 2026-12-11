@@ -258,6 +258,9 @@ async def webhook(request: Request):
     if WEBHOOK_TOKEN and request.query_params.get("token") != WEBHOOK_TOKEN \
             and request.headers.get("x-webhook-token") != WEBHOOK_TOKEN:
         raise HTTPException(401, "bad token")
+    if PROVIDER != "infobip":
+        log.info("ignoring Infobip delivery while WA_PROVIDER=%s", PROVIDER)
+        return {"ok": True, "ignored": True}
     payload = await request.json()
     await process_results(payload.get("results", []))
     return {"ok": True}
@@ -271,6 +274,9 @@ async def ycloud_webhook(request: Request):
     raw = await request.body()
     if not ycloud.verify_signature(YCLOUD_WEBHOOK_SECRET, raw, request.headers.get("ycloud-signature")):
         raise HTTPException(401, "bad signature")
+    if PROVIDER != "ycloud":
+        log.info("ignoring YCloud delivery while WA_PROVIDER=%s", PROVIDER)
+        return {"ok": True, "ignored": True}
     try:
         event = json.loads(raw or b"{}")
     except ValueError:

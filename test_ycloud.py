@@ -109,4 +109,12 @@ asyncio.run(bot.ib.location(CUST, -17.8, 31.0, "Maltpave", "43 Robson Manyika Av
 assert bot.ib.sent[0][1]["image"] == {"link": "https://maltpave.co.zw/a.jpg", "caption": "Driveway"}
 assert bot.ib.sent[1][1]["location"]["address"] == "43 Robson Manyika Ave"
 
+# the same message also forwarded by Infobip must not get a second reply
+bot.ib.sent.clear()
+r = client.post("/webhook?token=tok", json={"results": [{
+    "from": CUST, "to": "263790886944", "integrationType": "WHATSAPP", "messageId": "ib-123",
+    "contact": {"name": "Tendai"}, "message": {"type": "TEXT", "text": "hi"}}]})
+assert r.status_code == 200 and r.json().get("ignored") and not bot.ib.sent
+assert client.post("/webhook?token=bad", json={"results": []}).status_code == 401
+
 print("ALL YCLOUD TESTS PASSED")
